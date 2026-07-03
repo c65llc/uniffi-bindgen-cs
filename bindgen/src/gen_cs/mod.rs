@@ -323,6 +323,10 @@ impl<T: AsType> AsCodeType for T {
             Type::Sequence { inner_type } => {
                 Box::new(compounds::SequenceCodeType::new(*inner_type))
             }
+            Type::Set { inner_type } => Box::new(compounds::SetCodeType::new(*inner_type)),
+            // `Box<T>` only matters for scaffolding; bindings use the inner type
+            // directly (uniffi_meta::Type::Box docs), so delegate to it.
+            Type::Box { inner_type } => inner_type.as_codetype(),
             Type::Map {
                 key_type,
                 value_type,

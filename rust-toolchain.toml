@@ -1,2 +1,4 @@
 [toolchain]
-channel = "1.88"
+# Bumped 1.88 → 1.95.0 to match the amicus workspace (rust-toolchain.toml) and to
+# satisfy UniFFI 0.32's transitive MSRV (cargo-platform 0.3.3 requires rustc 1.91+).
+channel = "1.95.0"

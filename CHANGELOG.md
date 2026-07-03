@@ -1,3 +1,15 @@
+### v0.11.0+v0.32.0-c65llc.1
+- **BREAKING** Upgrade to [UniFFI 0.32.0](https://mozilla.github.io/uniffi-rs/latest/Upgrading.html)
+  - Handle the new `Type::Box` variant — transparent to bindings (uses the inner
+    type's converter, per the uniffi_meta docs).
+  - Handle the new `Type::Set` variant — generated as C# `HashSet<T>` with a
+    length-prefixed FfiConverter mirroring `Sequence` (`SetTemplate.cs`).
+  - Bump pinned toolchain `1.88` → `1.95.0` (matches the amicus workspace);
+    UniFFI 0.32 transitively requires rustc 1.91+ via `cargo-platform`.
+- Carries the c65llc CS8866 fix (enum variant/field name collision) over the
+  UniFFI-0.32 base. Upstream NordSecurity has no 0.32 release yet; this is a
+  c65llc-maintained build.
+
 ### v0.11.0+v0.31.0
 - **BREAKING** Upgrade to [UniFFI 0.31.0](https://mozilla.github.io/uniffi-rs/latest/Upgrading.html)
   - Removed `--lib-file` CLI argument (library files are now auto-detected)

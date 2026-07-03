@@ -77,6 +77,12 @@
 {%- when Type::Sequence { inner_type } %}
 {% include "SequenceTemplate.cs" %}
 
+{%- when Type::Set { inner_type } %}
+{% include "SetTemplate.cs" %}
+
+{#- Box<T> is transparent to bindings; the inner type provides the converter. #}
+{%- when Type::Box { .. } %}
+
 {%- when Type::Bytes %}
 {% include "BytesTemplate.cs" %}
 
