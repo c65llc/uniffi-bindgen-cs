@@ -223,17 +223,23 @@ void
 {%- endmacro %}
 
 {#
-// Break the following collision, where a field name after PascalCase conversion
-// matches the variant record name (CS8866).
+// Break the collision where a field name, after PascalCase conversion, matches a
+// variant record name (CS8866). Every variant of an enum-with-data becomes a
+// sibling nested record under the enclosing record, so a field property named
+// like ANY variant — not only its own — collides with that sibling type. Suffix
+// "Value" to disambiguate. Variant names are unique, so the loop appends the
+// suffix at most once.
 // https://github.com/nicktomlin/uniffi-bindgen-cs/issues/152
-//     public record S(string S) : UdlEnum {}  // CS8866
-//     public record S(string @S) : UdlEnum {} // OK — '@' prefix disambiguates
+//     public record Facet(...) : S {}
+//     public record Value(SearchFacet Facet) : S {}       // CS8866 — 'Facet' names a sibling record
+//     public record Value(SearchFacet FacetValue) : S {}  // OK
 #}
-{%- macro enum_field_name(field_name, variant_name) %}
-{%- if field_name == variant_name %}{{ field_name }}Value
-{%- else %}{{ field_name }}
-{%- endif %}
-{%- endmacro %}
+{%- macro enum_field_name(field_name, e, ci) -%}
+{{ field_name }}
+{%- for variant in e.variants() -%}
+{%- if field_name == variant.name()|class_name(ci) -%}Value{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
 
 {%- macro docstring(defn, indent_spaces) %}
 {%- call docstring_value(defn.docstring(), indent_spaces) %}
