@@ -9,8 +9,13 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     container:
       image: rust:1.88
@@ -23,6 +28,7 @@ jobs:
         cargo build --release --package uniffi-bindgen-cs
 
   test-bindings:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/nordsecurity/uniffi-bindgen-cs-test-runner:v0.2.1
@@ -41,3 +47,32 @@ jobs:
         ./build.sh
         ./generate_bindings.sh
         ./test_bindings.sh
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs: ["build", "test-bindings"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    steps:
+      - name: Require every project check
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then
+              echo "::error::A required project check returned $result; fix it before merging."
+              exit 1
+            fi
+          done
+      - name: Require current-head automated review
+        if: github.event_name == 'pull_request'
+        uses: c65llc/coding-standards/.github/actions/review-gate@11d4703010da55a5d4bf6d9279d10fbbcb359d32
+        with:
+          token: ${{ github.token }}
+          pull-request: ${{ github.event.pull_request.number }}
+          head-sha: ${{ github.event.pull_request.head.sha }}
