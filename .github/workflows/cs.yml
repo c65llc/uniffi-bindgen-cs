@@ -30,23 +30,25 @@ jobs:
   test-bindings:
     timeout-minutes: 30
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/nordsecurity/uniffi-bindgen-cs-test-runner:v0.2.1
     steps:
-    - uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4.1.6
-      with:
-        submodules: 'true'
-    - name: Test bindings
-      shell: bash
-      env:
-        # Github sets HOME to /github/home and breaks dependencies in Docker image..
-        # https://github.com/actions/runner/issues/863
-        HOME: /root
-      run: |
-        source ~/.bashrc
-        ./build.sh
-        ./generate_bindings.sh
-        ./test_bindings.sh
+      - uses: actions/checkout@a5ac7e51b41094c92402da3b24376905380afc29 # v4.1.6
+        with:
+          submodules: true
+      # Match the existing Dockerfile's build SDK and retain the test target's runtime.
+      # Provision directly because the upstream GHCR test image rejects our token.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.405
+            9.0.321
+      - name: Install the declared Rust toolchain
+        run: rustup toolchain install 1.88 --profile minimal
+      - name: Build and test bindings
+        shell: bash
+        run: |
+          ./build.sh
+          ./generate_bindings.sh
+          ./test_bindings.sh
 
   ci-gate:
     name: CI Gate
