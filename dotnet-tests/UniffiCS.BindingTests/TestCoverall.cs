@@ -22,7 +22,7 @@ public class TestCoverall
         };
         closure();
         GC.Collect();
-        Thread.Sleep(10);
+        GC.WaitForPendingFinalizers();
         Assert.Equal(0UL, CoverallMethods.GetNumAlive());
     }
 
@@ -363,7 +363,11 @@ public class TestCoverall
         CoverallMethods.TestRoundTripThroughRust(rustGetters);
         var cSharpGetters = new CSharpGetters();
         CoverallMethods.TestRoundTripThroughForeign(cSharpGetters);
+        // The callback wrapper owns a native reference until its finalizer runs.
+        // Finish it before another test observes the shared native object count.
         GC.Collect();
+        GC.WaitForPendingFinalizers();
+        Assert.Equal(0UL, CoverallMethods.GetNumAlive());
     }
 
     [Fact]
