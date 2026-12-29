@@ -91,6 +91,15 @@ public class TestUniffi032Types
     }
 
     [Fact]
+    public void MutRefBytesAreWrittenInPlace()
+    {
+        byte[] buffer = [1, 2, 3];
+        Uniffi032TypesMethods.MutRefBytesFill(buffer, 7);
+        Assert.Equal(new byte[] { 7, 7, 7 }, buffer);
+        Uniffi032TypesMethods.MutRefBytesFill([], 7);
+    }
+
+    [Fact]
     public void ByrefBytesOnVoidCall()
     {
         Uniffi032TypesMethods.ByrefBytesIgnore([1, 2, 3]);

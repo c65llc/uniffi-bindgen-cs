@@ -4,7 +4,7 @@
 
 pub mod gen_cs;
 
-use anyhow::Result;
+use anyhow::{bail, Context, Result};
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::Parser;
 use fs_err::File;
@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use uniffi_bindgen::interface::{AsType, Callable, ComponentInterface, Type};
-use uniffi_bindgen::{Component, GenerationSettings};
+use uniffi_bindgen::{
+    BindgenLoader, BindgenPaths, BindgenPathsLayer, CargoMetadataOptions, Component, GlobalConfig,
+};
 
 #[derive(Parser)]
 #[clap(name = "uniffi-bindgen")]
@@ -56,14 +58,18 @@ pub struct ConfigBindings {
     csharp: gen_cs::Config,
 }
 
+struct GenerationSettings {
+    out_dir: Utf8PathBuf,
+    /// The name of the cdylib the metadata came from. `None` for a UDL source.
+    cdylib: Option<String>,
+}
+
 struct BindingGenerator {
     try_format_code: bool,
 }
 
-impl uniffi_bindgen::BindingGenerator for BindingGenerator {
-    type Config = gen_cs::Config;
-
-    fn new_config(&self, root_toml: &toml::Value) -> Result<Self::Config> {
+impl BindingGenerator {
+    fn new_config(&self, root_toml: &toml::Value) -> Result<gen_cs::Config> {
         Ok(
             match root_toml.get("bindings").and_then(|b| b.get("csharp")) {
                 Some(v) => v.clone().try_into()?,
@@ -75,7 +81,7 @@ impl uniffi_bindgen::BindingGenerator for BindingGenerator {
     fn write_bindings(
         &self,
         settings: &GenerationSettings,
-        components: &[Component<Self::Config>],
+        components: &[Component<gen_cs::Config>],
     ) -> anyhow::Result<()> {
         for Component { ci, config, .. } in components {
             let bindings_file = settings.out_dir.join(format!("{}.cs", ci.namespace()));
@@ -100,13 +106,13 @@ impl uniffi_bindgen::BindingGenerator for BindingGenerator {
     fn update_component_configs(
         &self,
         settings: &GenerationSettings,
-        components: &mut Vec<Component<Self::Config>>,
+        components: &mut [Component<gen_cs::Config>],
     ) -> Result<()> {
         // In library mode a `--config` override applies to every component, so an
         // `exclude` entry only has to match in one of them.
         let mut unmatched = BTreeSet::new();
         let mut matched = HashSet::new();
-        for c in &mut *components {
+        for c in components.iter_mut() {
             c.config
                 .namespace
                 .get_or_insert_with(|| format!("uniffi.{}", c.ci.namespace()));
@@ -167,7 +173,7 @@ impl uniffi_bindgen::BindingGenerator for BindingGenerator {
                 .iter()
                 .map(|c| (c.ci.crate_name().to_string(), c.config.package_name())),
         );
-        for c in &mut *components {
+        for c in components.iter_mut() {
             for (ext_crate, ext_package) in &packages {
                 if ext_crate != c.ci.crate_name()
                     && !c.config.external_packages.contains_key(ext_crate)
@@ -182,44 +188,104 @@ impl uniffi_bindgen::BindingGenerator for BindingGenerator {
     }
 }
 
+/// Finds the `uniffi.toml` beside a UDL file's crate.
+///
+/// Cargo metadata only knows the workspace of the current directory, and a UDL
+/// file can be passed from anywhere.
+struct UdlCrateLayer {
+    crate_root: Utf8PathBuf,
+}
+
+impl BindgenPathsLayer for UdlCrateLayer {
+    fn get_crate_root(&self, _crate_name: &str) -> Option<Utf8PathBuf> {
+        Some(self.crate_root.clone())
+    }
+}
+
 pub fn main() -> Result<()> {
     let cli = Cli::parse();
+    let generator = BindingGenerator {
+        try_format_code: !cli.no_format,
+    };
 
-    if cli.library_mode {
-        let out_dir = cli
-            .out_dir
-            .expect("--out-dir is required when using --library");
-
-        let config_supplier = {
-            use uniffi_bindgen::cargo_metadata::CrateConfigSupplier;
-            CrateConfigSupplier::from_cargo_metadata_command(false)?
-        };
-
-        uniffi_bindgen::library_mode::generate_bindings(
-            &cli.source,
-            cli.crate_name,
-            &BindingGenerator {
-                try_format_code: !cli.no_format,
-            },
-            &config_supplier,
-            cli.config.as_deref(),
-            &out_dir,
-            !cli.no_format,
-        )
-        .map(|_| ())
+    let mut paths = BindgenPaths::default();
+    let settings = if cli.library_mode {
+        paths.add_cargo_metadata_layer(CargoMetadataOptions::default())?;
+        GenerationSettings {
+            out_dir: cli
+                .out_dir
+                .expect("--out-dir is required when using --library"),
+            cdylib: cdylib_name(&cli.source).map(ToOwned::to_owned),
+        }
     } else {
-        uniffi_bindgen::generate_external_bindings(
-            &BindingGenerator {
-                try_format_code: !cli.no_format,
-            },
-            &cli.source,
-            cli.config.as_deref(),
-            cli.out_dir.as_deref(),
-            None::<&Utf8Path>,
-            cli.crate_name.as_deref(),
-            !cli.no_format,
-        )
+        paths.add_layer(UdlCrateLayer {
+            crate_root: uniffi_bindgen::guess_crate_root(&cli.source)?.to_owned(),
+        });
+        let source_dir = cli
+            .source
+            .parent()
+            .context("File has no parent directory")?;
+        GenerationSettings {
+            out_dir: cli.out_dir.unwrap_or_else(|| source_dir.to_owned()),
+            cdylib: None,
+        }
+    };
+
+    // `--config` is a flat `uniffi.toml` applied over every component's own.
+    // `GlobalConfig::from_file` ignores a file of that shape, so merge it here.
+    let config_override: Option<toml::value::Table> = cli
+        .config
+        .as_deref()
+        .map(|path| -> Result<_> { Ok(toml::from_str(&fs_err::read_to_string(path)?)?) })
+        .transpose()
+        .context("loading --config")?;
+
+    let loader = BindgenLoader::new(paths, GlobalConfig::default());
+    let metadata = loader
+        .load_metadata(&cli.source)
+        .with_context(|| format!("finding components in '{}'", cli.source))?;
+    let cis = loader.load_cis(&cli.source, metadata)?;
+    let mut components = loader.load_components(cis, |_, toml| {
+        let toml = match (toml, &config_override) {
+            (toml::Value::Table(mut table), Some(overrides)) => {
+                uniffi_bindgen::merge_toml(&mut table, overrides.clone())?;
+                toml::Value::Table(table)
+            }
+            (toml, _) => toml,
+        };
+        generator.new_config(&toml).context("loading toml")
+    })?;
+
+    // Exclusions and renames change the types, so the FFI functions are derived
+    // after them, and every component then gets the updated interfaces.
+    generator.update_component_configs(&settings, &mut components)?;
+    for c in &mut components {
+        c.ci.derive_ffi_funcs()
+            .context("Failed to derive FFI functions")?;
     }
+    let all_cis: Vec<_> = components.iter().map(|c| c.ci.clone()).collect();
+    for c in &mut components {
+        c.ci.set_all_component_interfaces(all_cis.clone());
+    }
+
+    if let Some(crate_name) = &cli.crate_name {
+        components.retain(|c| c.ci.crate_name() == crate_name);
+        if components.is_empty() {
+            bail!("Crate {crate_name} not found in {}", cli.source);
+        }
+    }
+
+    fs_err::create_dir_all(&settings.out_dir)?;
+    generator.write_bindings(&settings, &components)
+}
+
+/// `libfoo.so`, `libfoo.dylib` and `foo.dll` are all the cdylib `foo`.
+fn cdylib_name(library_path: &Utf8Path) -> Option<&str> {
+    let filename = library_path.file_name()?;
+    let filename = filename.strip_prefix("lib").unwrap_or(filename);
+    [".so", ".dll", ".dylib"]
+        .iter()
+        .find_map(|ext| filename.strip_suffix(ext))
 }
 
 /// Apply `exclude` to `ci`, rejecting results that would silently do the wrong thing.

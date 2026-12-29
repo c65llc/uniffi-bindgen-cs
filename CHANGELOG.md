@@ -1,3 +1,11 @@
+### v0.13.0+v0.33.0
+- **BREAKING** Upgrade to [UniFFI 0.33.0](https://github.com/mozilla/uniffi-rs/blob/v0.33.0/CHANGELOG.md)
+  - The metadata contract version went from 30 to 33, so Rust and bindings must be rebuilt together
+- Replace the removed `library_mode` / `BindingGenerator` API with `BindgenLoader`. The command line,
+  including a flat `--config` override file, behaves as before
+- Support `[ByMutRef] bytes` / `&mut [u8]` arguments: Rust writes into the pinned C# `byte[]`
+- Fix enum variant fields named like a sibling variant, which failed to compile with CS8866
+
 ### v0.12.1+v0.32.2
 - Upgrade to UniFFI 0.32.2
 

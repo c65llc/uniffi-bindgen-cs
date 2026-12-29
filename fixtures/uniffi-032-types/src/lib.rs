@@ -72,6 +72,12 @@ pub fn byref_bytes_first(v: &[u8]) -> Result<u8, ByteError> {
 }
 
 /// Borrowed bytes returning unit, which takes the void `RustCallAction` path.
+/// Mutably borrowed bytes (uniffi 0.33): Rust writes into the pinned C# array.
+#[uniffi::export]
+pub fn mut_ref_bytes_fill(v: &mut [u8], value: u8) {
+    v.fill(value);
+}
+
 #[uniffi::export]
 pub fn byref_bytes_ignore(_v: &[u8]) {}
 
