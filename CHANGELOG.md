@@ -1,3 +1,35 @@
+### v0.13.0+v0.33.0
+- **BREAKING** Upgrade to [UniFFI 0.33.0](https://github.com/mozilla/uniffi-rs/blob/v0.33.0/CHANGELOG.md)
+  - The metadata contract version went from 30 to 33, so Rust and bindings must be rebuilt together
+- Replace the removed `library_mode` / `BindingGenerator` API with `BindgenLoader`. The command line,
+  including a flat `--config` override file, behaves as before
+- Support `[ByMutRef] bytes` / `&mut [u8]` arguments: Rust writes into the pinned C# `byte[]`
+- Fix enum variant fields named like a sibling variant, which failed to compile with CS8866
+
+### v0.12.1+v0.32.2
+- Upgrade to UniFFI 0.32.2
+
+### v0.12.0+v0.32.0
+- **BREAKING** Upgrade to [UniFFI 0.32.0](https://mozilla.github.io/uniffi-rs/latest/Upgrading.html)
+  - `[ByRef] bytes` / `&[u8]` arguments now cross the FFI as a borrowed `ForeignBytes` (pointer +
+    length) instead of an owned `RustBuffer`. Rust and bindings must be rebuilt together; UDL-defined
+    functions whose Rust implementation takes `&Vec<u8>` must change to `&[u8]`
+  - Method checksums changed upstream, so bindings built with 0.11.x will not load a library built
+    with 0.32.x (and vice versa)
+- Add zero-copy lowering for `[ByRef] bytes` / `&[u8]` arguments — the C# `byte[]` is pinned with a
+  `GCHandle` for the duration of the call and passed to Rust as `ForeignBytes`, with no intermediate
+  copy. Supported for free functions, methods, and fallible calls (async is not supported upstream)
+- Add support for `HashSet<T>` (`Type::Set`), generated as a C# `HashSet<T>` with a
+  `FfiConverterHashSet*` converter
+- Add support for recursive enums and records — `Box<T>` is transparent to the bindings, so cyclic
+  types such as `enum Tree { Leaf { .. }, Node { left: Box<Tree>, right: Box<Tree> } }` generate
+  naturally in C#
+- Add `exclude` configuration option under `[bindings.csharp]` to omit functions, types, methods,
+  and constructors from the generated bindings
+
+### v0.11.1+v0.31.0
+- Lift, lower, read and write strings without intermediate `byte[]` copies. UTF-8 is decoded/encoded directly against `RustBuffer` memory on all target frameworks
+
 ### v0.11.0+v0.31.0
 - **BREAKING** Upgrade to [UniFFI 0.31.0](https://mozilla.github.io/uniffi-rs/latest/Upgrading.html)
   - Removed `--lib-file` CLI argument (library files are now auto-detected)

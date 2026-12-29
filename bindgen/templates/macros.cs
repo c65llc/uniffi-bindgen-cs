@@ -8,6 +8,37 @@
 // passed to rust via `lower_arg_list`
 #}
 
+{#
+// Renders the body of the lambda passed to `RustCall`/`RustCallWithError`.
+//
+// `[ByRef] bytes` (`&[u8]`) arguments cross the FFI as a borrowed `ForeignBytes` (pointer +
+// length) rather than an owned `RustBuffer`, so the managed array has to stay pinned until the
+// call returns. When such an argument is present we emit a statement body that pins it for the
+// duration of the call; otherwise an expression body, as before.
+//
+// `prefix` is a leading argument (a lowered `self`), or "" for free functions.
+#}
+{%- macro ffi_call_body(prefix, func) -%}
+{%- if func.arguments()|has_borrowed_bytes %} {
+    {%- for arg in func.arguments() %}
+    {%- if arg.is_borrowed_bytes() %}
+    using var _fb_{{ arg.name() }} = new ForeignBytesPin({{ arg.name()|var_name }});
+    {%- endif %}
+    {%- endfor %}
+    {% if func.ffi_func().return_type().is_some() %}return {% endif %}
+    {%- call ffi_lib_call(prefix, func) %};
+}
+{%- else %}
+    {% call ffi_lib_call(prefix, func) %}
+{%- endif %}
+{%- endmacro -%}
+
+{%- macro ffi_lib_call(prefix, func) -%}
+    _UniFFILib.{{ func.ffi_func().name() }}(
+        {%- if prefix != "" %}{{ prefix }}, {% endif %}
+        {%- call lower_arg_list(func) -%}{% if func.arguments().len() > 0 %},{% endif %} ref _status)
+{%- endmacro -%}
+
 {%- macro to_ffi_call(func) -%}
     {%- match func.throws_type() %}
     {%- when Some with (e) %}
@@ -15,7 +46,7 @@
     {%- else %}
     _UniffiHelpers.RustCall(
     {%- endmatch %} (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.{{ func.ffi_func().name() }}({% call lower_arg_list(func) -%}{% if func.arguments().len() > 0 %},{% endif %} ref _status)
+    {%- call ffi_call_body("", func) %}
 )
 {%- endmacro -%}
 
@@ -26,8 +57,7 @@
     {%- else %}
     _UniffiHelpers.RustCall(
     {%- endmatch %} (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.{{ func.ffi_func().name() }}(
-        {{- prefix }}, {% call lower_arg_list(func) -%}{% if func.arguments().len() > 0 %},{% endif %} ref _status)
+    {%- call ffi_call_body(prefix, func) %}
 )
 {%- endmacro -%}
 
@@ -38,8 +68,7 @@
     {%- else %}
     _UniffiHelpers.RustCall(
     {%- endmatch %} (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.{{ func.ffi_func().name() }}(
-        thisPtr, {% call lower_arg_list(func) -%}{% if func.arguments().len() > 0 %},{% endif %} ref _status)
+    {%- call ffi_call_body("thisPtr", func) %}
 )
 {%- endmacro -%}
 
@@ -50,8 +79,7 @@
     {%- else %}
     _UniffiHelpers.RustCall(
     {%- endmatch %} (ref UniffiRustCallStatus _status) =>
-    _UniFFILib.{{ func.ffi_func().name() }}(
-        {{- self_lower_prefix }}, {% call lower_arg_list(func) -%}{% if func.arguments().len() > 0 %},{% endif %} ref _status)
+    {%- call ffi_call_body(self_lower_prefix, func) %}
 )
 {%- endmacro -%}
 
@@ -123,7 +151,9 @@
 
 {%- macro lower_arg_list(func) %}
     {%- for arg in func.arguments() %}
-        {{- arg|lower_fn }}({{ arg.name()|var_name }})
+        {%- if arg.is_borrowed_bytes() %}_fb_{{ arg.name() }}.Bytes
+        {%- else %}{{ arg|lower_fn }}({{ arg.name()|var_name }})
+        {%- endif %}
         {%- if !loop.last %}, {% endif %}
     {%- endfor %}
 {%- endmacro -%}
@@ -223,17 +253,23 @@ void
 {%- endmacro %}
 
 {#
-// Break the following collision, where a field name after PascalCase conversion
-// matches the variant record name (CS8866).
+// Break the collision where a field name, after PascalCase conversion, matches a
+// variant record name (CS8866). Every variant of an enum-with-data becomes a
+// sibling nested record under the enclosing record, so a field property named
+// like ANY variant — not only its own — collides with that sibling type. Suffix
+// "Value" to disambiguate. Variant names are unique, so the loop appends the
+// suffix at most once.
 // https://github.com/nicktomlin/uniffi-bindgen-cs/issues/152
-//     public record S(string S) : UdlEnum {}  // CS8866
-//     public record S(string @S) : UdlEnum {} // OK — '@' prefix disambiguates
+//     public record Facet(...) : S {}
+//     public record Value(SearchFacet Facet) : S {}       // CS8866 — 'Facet' names a sibling record
+//     public record Value(SearchFacet FacetValue) : S {}  // OK
 #}
-{%- macro enum_field_name(field_name, variant_name) %}
-{%- if field_name == variant_name %}{{ field_name }}Value
-{%- else %}{{ field_name }}
-{%- endif %}
-{%- endmacro %}
+{%- macro enum_field_name(field_name, e, ci) -%}
+{{ field_name }}
+{%- for variant in e.variants() -%}
+{%- if field_name == variant.name()|class_name(ci) -%}Value{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
 
 {%- macro docstring(defn, indent_spaces) %}
 {%- call docstring_value(defn.docstring(), indent_spaces) %}
